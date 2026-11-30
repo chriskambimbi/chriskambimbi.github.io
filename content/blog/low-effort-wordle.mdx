@@ -1,0 +1,252 @@
+---
+title: "Teaching a Small Model to Play Wordle Without Thinking Longer"
+date: "Nov 30"
+year: 2026
+coverImage: "/images/low-effort-wordle/cover-example-boards.png"
+description: "We used reinforcement learning on Tinker to make Inkling 2 Mini play Wordle at low thinking effort as well as the untrained model played at high effort, using 39% of the tokens. Then we measured the gap to Claude Fable 5.2 and Claude Opus 5.5."
+tags: ["AI", "LLM", "Reinforcement Learning", "Research"]
+---
+
+Reasoning models now come with a dial. Inkling 2 Mini<Citation num={1} />, a small model from Thinking Machines that is currently free to train on Tinker, its training service<Citation num={2} />, takes a thinking effort from 0 up to, but not including, 1<Citation num={3} />. Turn it up and the model writes more private reasoning before its visible answer. That usually helps, and it is never free. Models read and write text as tokens, which are words or pieces of words, and every extra token of reasoning costs time and money.
+
+We measured the dial on a small, fully checkable task: the word game Wordle<Citation num={4} />. At low effort (0.2), Inkling 2 Mini needed 4.38 guesses per game on our held-out words and used about 4,400 tokens to do it. At high effort (0.9) it needed 4.08 guesses and used about 13,700 tokens. Three times the thinking bought 0.3 guesses.
+
+That gap is the question of this post:
+
+> Can reinforcement learning teach the model to play at low effort as well as it plays at high effort, without simply learning to think longer?
+
+The answer was yes, with conditions. After 32 steps of reinforcement learning, Inkling 2 Mini at low effort needs 4.08 guesses per game, the same as the untrained model at high effort, while generating 39% of the tokens. The improvement holds on 150 words the model never trained on, and we wrote the success criteria down before we looked at the test results. It also comes with a cost we had planned to watch for but did not fully avoid: the model learned to think about 21% longer per game than it did before training, and our first training run made this much worse, at 44% longer on the words we used to check progress.
+
+![Average guesses per game plotted against tokens generated per game for Inkling 2 Mini at low and high effort, before and after training.](/images/low-effort-wordle/fig1-guesses-vs-tokens.png)
+
+*Figure 1. Training moves low effort to the same score as untrained high effort. Each dot is 1,500 games on the 150 test words; bars are 95% intervals for each player's own average. Comparisons in the text are paired by word and nearly twice as tight (about ±0.07 guesses against ±0.12), which is how two dots with overlapping bars can still differ. The dashed line marks the untrained model at high effort. Tokens include the model's private reasoning.*
+
+At the end we ran the same benchmark against two frontier models, Claude Fable 5.2 and Claude Opus 5.5. Both are clearly better than our tuned model, by 0.5 to 0.7 guesses per game, and they get there in a very different way. Our training closed about 30% of the gap between the untrained small model and Opus 5.5 at low effort. The boards at the top of this post show one game on the word VOICE from the untrained model, the tuned model and Opus 5.5, all at low effort.
+
+## Why Wordle
+
+We wanted a task with four properties. It should be verifiable, so that a reward can be computed exactly with no judge model. It should be multi-turn, so that the model has to use feedback rather than recall a single answer. It should reward reasoning, so that thinking effort plausibly matters. And it should be cheap, so that a few thousand games fit inside a free tier.
+
+Wordle has all four. The model guesses a five-letter word. After each guess it is told, letter by letter, whether the letter is in the right place (green), in the word but elsewhere (yellow), or absent (gray). It has six guesses. Our prompt tells the model that the secret is a common English word and that any five letters count as a guess, but it never shows the model the list of possible secrets. A good player uses each answer to cut down the set of words that are still possible, which is a small exercise in planning under uncertainty.
+
+Wordle also has a useful yardstick. A simple solver that knows the full list of possible secrets, and picks each guess to split that list as evenly as possible, averages 3.05 guesses on our test words. It is not a perfect player, since it looks only one guess ahead. No player that lacks the list should expect to reach it, but it tells us roughly how much room is left.
+
+## A benchmark we could trust
+
+Small differences are easy to mismeasure in a game this noisy. One lucky guess can turn a five-guess game into a two-guess game. Most of our early effort went into a benchmark that would not fool us.
+
+### Splitting the words
+
+We used a list of 739 common five-letter words as secrets. We split it once, with a fixed seed, into 519 training words, 70 progress-check words and 150 test words. The training run only ever sees the training words. The progress-check words are used during training to watch for improvement and choose a checkpoint, a saved copy of the adapter at some point in training. The test words are played only in the final benchmark runs. We store a hash of each split, and every script refuses to run if a split changes.
+
+### One metric, scored per word
+
+Every player plays each test word ten times, for 1,500 games per configuration. The metric is the average number of guesses, with a lost game counted as 7. We also report the solve rate, but only as a guardrail, a number that must not fall but is not a target, because a model that solves every game in six guesses is not playing well.
+
+Comparisons are paired by word. For each of the 150 words we take the difference in average guesses between two players. To put a 95% interval on the average of those 150 differences we use a bootstrap<Citation num={5} />: we draw 150 words at random from the test words, with repeats allowed, recompute the average difference, do this 10,000 times, and keep the middle 95% of the results. Pairing matters a great deal here. Our Inkling runs agree closely on which words are hard (the per-word correlation between runs is about 0.85), so pairing cancels most of the word difficulty. Each player's own average is known only to about ±0.12 guesses, but the paired difference between two Inkling players is known to about ±0.07.
+
+The rules are deliberately strict. A reply counts only if the model finished its turn and the reply contains a line of the form `Guess: WORD`. A turn that runs out of tokens, or a reply with no valid guess line, still uses up a guess. Each turn may use at most 16,384 tokens, reasoning included. When a game continues, the model sees its earlier guesses and the feedback, but never its own earlier reasoning.
+
+Before the first training run, we wrote an analysis plan, a practice called pre-registration<Citation num={6} />. It fixed which comparisons counted, that an improvement needed its whole interval below zero, and that the tuned model should use at most 1.25 times the untrained model's tokens per game at low effort. As the work went on we added to it, including a token rule for choosing the checkpoint, and dated each addition. Each change to the rules was written before the test games it applied to. We then ran the official test once.
+
+### The bug that made us start over
+
+Our first baseline contained a scoring bug. When a turn ran out of tokens, the harness fell back to the raw reasoning text, and if the model had written `Guess: CRANE` somewhere while thinking, that counted as its answer. A review of the scoring code caught it. Only 16 turns were scored this way, at both effort levels, but it is exactly the kind of error that grows with thinking length. That first baseline also gave the two efforts different token limits, 4,096 and 8,192. We fixed the bug, made an unfinished turn count as no answer for every player, set one limit for both efforts, and threw the first baseline away.
+
+This is the cheapest lesson in the post. If the reward or the metric can be satisfied by something other than the behavior you want, a model will eventually find it, and so will your own baseline.
+
+## The baseline: what high effort buys
+
+The untrained model shows a clean effort gap.
+
+| Untrained Inkling 2 Mini | Guesses (95% interval) | Solved | Tokens per game | Turns cut off at the limit |
+| --- | --- | --- | --- | --- |
+| Low effort (0.2) | 4.38 (4.26 to 4.49) | 94.0% | 4,434 | 0% |
+| High effort (0.9) | 4.08 (3.96 to 4.20) | 95.3% | 13,746 | 3.8% |
+
+High effort is better by 0.30 guesses (0.22 to 0.37). It also hits the 16,384-token limit on 3.8% of its turns, which costs it a guess each time. That detail will matter later.
+
+Reading the games, one common failure at low effort is impatience. Once SPICE shows the pattern `__ICE`, it tries one candidate after another: TWICE, BLICE (not a word, but any five letters are allowed), JUICE, VOICE. The boards at the top of this post show exactly this game. A careful player would spend one guess on a word that tests several of the remaining letters at once.
+
+## Training with reinforcement learning
+
+We did not change the model's own weights. Instead we trained a LoRA adapter<Citation num={7} /><Citation num={8} />, a small set of extra weights that sits on top of the frozen model and adjusts its behavior, using Tinker and its open-source cookbook<Citation num={9} />. The adapter's rank, 32 here, sets how many extra weights it has. All training games are played at low effort, the setting we want to improve.
+
+Each training step works like this. We draw 32 training words. For each word the model plays 8 games, so a step sees 256 games. Each game earns a reward, a single number for how well it went (defined below). Each game's advantage is its reward minus the average reward of the 8 games on the same word, so a game that went better than its siblings gets a positive advantage and one that went worse gets a negative one. This group-relative advantage, popularized by GRPO<Citation num={10} /> (which also divides by the group's standard deviation; we do not), has the same effect as pairing in the benchmark: it compares the model with itself on the same word, so a hard word does not look like bad play.
+
+We then update the adapter so that the text the model wrote in games with a positive advantage becomes more likely, and the text in games with a negative advantage less likely. This is a policy-gradient update<Citation num={11} />, where the policy is simply the model seen as a rule for what to write next. Tinker computes it with an importance-sampling loss<Citation num={12} />, which corrects for small differences between the copy of the model that plays the games and the copy being trained.
+
+The learning rate sets how far each update moves the adapter. We tried 2e-5, 5e-5 and 1e-4, comparing them after 8 steps. At 5e-5 we saw no gain we could detect on the progress-check words, and the 2e-5 run was cut short by a storage limit (more on that below). Every run below uses 1e-4 and was planned for 32 steps.
+
+### The reward
+
+We wanted the reward to be the benchmark metric, so that improving one meant improving the other. A game solved in $g$ guesses earns
+
+$$
+r = \frac{7 - g}{6}
+$$
+
+which is 5/6 for a two-guess win, 1/6 for a six-guess win and 0 for a loss. There is no bonus for formatting and no partial credit for green letters. A turn with no valid guess simply costs a guess.
+
+### What the first run learned
+
+The plain run worked, in the sense that the score improved fast. To score each finished run more precisely than the readings taken during training, we rescored its final checkpoint, and the untrained model, on the progress-check words with 10 games per word, 700 games in all. After 32 steps the plain run averaged 3.66 guesses on those games, against 4.28 before training. But it also generated 44% more tokens per game than the untrained model, well past the 1.25× budget we had set ourselves.
+
+The extra tokens were not spread evenly. Most of them went into a few dozen turns where the model got stuck enumerating candidate words and ran into the 16,384-token limit. One of those turns, near its end, reads like this:
+
+```text
+"guilt" g u i l t no R.
+"gull?" g u l l no R.
+"gush?" g u s h no R.
+"gust?" no.
+"gut?" no.
+"guts?" no.
+"grist" g r i s t pos2 R? g r i s t positions g1 r2 i3 s4 t5, pos2 R. no.
+"grunt" g r u n t pos2 R excluded N.
+```
+
+A handful of other turns ended with the model giving up and replying `Guess: ?`. The reward was teaching the model that more searching wins more games. It was right about that, and it is not what we wanted to teach.
+
+### Charging for long turns
+
+Our first fix charged for every token a game spent above a budget of 4,000 tokens. It did not learn: after 16 steps it read 4.21 guesses on the progress-check words, against 4.28 before training. We had written down in advance that a reading above 4.10 at step 16 meant the run was not learning, so we stopped it. A review had already pointed to the likely reason before that reading came in. The budget sat below the untrained model's average game on those words, 4,619 tokens, so the charge fell on 46% of its games, and hardest on long games, which are mostly hard words where thinking was justified.
+
+The second fix charged per turn instead. Each turn may use 4,000 tokens for free. Above that, the game is charged 0.05 per 1,000 tokens, so 3,333 charged tokens cost as much as one extra guess. The total charge per game is capped at 0.5. The cap does not stop a late win from scoring below a loss: a six-guess win earns 1/6, so with the full charge it ends 0.33 below a loss with no long turns. This happened in 1 of the untrained model's 700 progress-check games. In full, the reward is:
+
+$$
+r = \frac{7 - g}{6} - \min\left(0.5,\ 0.05 \sum_{t} \frac{\max(0,\ n_t - 4000)}{1000}\right)
+$$
+
+where $n_t$ is the number of tokens the model generated in turn $t$. The charge only applies during training. The benchmark never sees it.
+
+![Two panels: average guesses and tokens per game on the progress-check words at each evaluation step, for the plain, per-game charge and per-turn charge runs.](/images/low-effort-wordle/fig2-training-curves.png)
+
+*Figure 2. The plain reward improves fastest but buys its gains with tokens; the per-turn charge keeps tokens below the 1.25× limit while still improving. Each point is 140 games on the 70 progress-check words, so single readings are noisy. The plain run's log starts at step 8 because it was resumed after hitting the free tier's checkpoint storage limit.*
+
+With the per-turn charge, the run reached 3.96 guesses on the 700 progress-check games, a paired gain of 0.31 (0.21 to 0.41), at 1.19× the untrained model's tokens. The share of turns cut off at the limit fell from 2.2% in the plain run to 0.1%. This is the checkpoint we chose.
+
+The choice had a judgment call in it, which we recorded before the test. Our written rule worked in tiers. First, take the best checkpoint that used at most 1.15× the untrained model's tokens on the progress-check words. This is stricter than 1.25× because a ratio measured on 70 words typically differs from the test ratio by about 0.06. If none qualified, take the best one at or below 1.25×. Read literally, the first tier picked the learning-rate-5e-5 checkpoint, which used fewer tokens but had shown no detectable improvement at all. We excluded it and took the per-turn checkpoint under the second tier. We also note that the per-turn run read 4.14 guesses at step 16, above the 4.10 cutoff we had set for the first fix. We had not written a stopping rule for the second fix, so it ran on.
+
+## Results on the test words
+
+### Low effort now matches high effort
+
+We ran the chosen checkpoint once on the 150 test words, at both efforts.
+
+| Inkling 2 Mini | Guesses (95% interval) | Solved | Tokens per game | Turns cut off at the limit |
+| --- | --- | --- | --- | --- |
+| Untrained, low effort | 4.38 (4.26 to 4.49) | 94.0% | 4,434 | 0% |
+| Tuned, low effort | 4.08 (3.96 to 4.19) | 97.2% | 5,356 | 0.08% |
+| Untrained, high effort | 4.08 (3.96 to 4.20) | 95.3% | 13,746 | 3.8% |
+| Tuned, high effort | 3.98 (3.86 to 4.10) | 96.3% | 15,051 | 5.1% |
+
+At low effort, the tuned model needs 0.30 fewer guesses than the untrained model (0.23 to 0.37 fewer). It is better on 109 of the 150 words, equal on 10 and worse on 31. The solve rate rose from 94.0% to 97.2%.
+
+Against the untrained model at high effort, the difference is 0.00 guesses (−0.07 to +0.06). Our plan counted "plays as well as high effort" as met if the upper end of that interval was below +0.10 guesses, so the goal is met. It is a tie within a margin, not a win: the tuned model is better on 63 words and worse on 75.
+
+![Bar chart of the per-word difference in average guesses between the tuned and untrained model at low effort, for all 150 test words, sorted.](/images/low-effort-wordle/fig3-per-word.png)
+
+*Figure 3. The gain is broad rather than driven by a few words. Each bar is one test word: the tuned model's average over 10 games minus the untrained model's. Blue bars are words where the tuned model needs fewer guesses.*
+
+### Where the gain comes from, and what it costs
+
+The tuned model wastes fewer turns. Guesses that contradict feedback already on the board fell from 13.9% to 9.4% of later guesses, and losses fell from 90 games to 42. The opening did not change: both models open with CRANE in about 95% of low-effort games. The biggest change is in the tail of long games.
+
+![Grouped bar chart of the share of games solved in two to six guesses or lost, for the untrained and tuned model at low effort and Claude Opus 5.5 at low effort.](/images/low-effort-wordle/fig4-guess-distribution.png)
+
+*Figure 4. Training shifts games out of the long tail. Five- and six-guess games and losses become rarer, and three-guess games more common. Claude Opus 5.5, discussed below, wins most often in three guesses and never loses.*
+
+The cost is thinking. The tuned model uses 1.21× the untrained model's tokens per game at low effort, inside our 1.25× limit but not comfortably: the 95% interval on that ratio runs from 1.16 to 1.26. Per turn, the increase is larger, 1.29×; the per-game figure looks better only because games got shorter. Part of the gain was bought with tokens, even with the charge in place.
+
+One more caveat belongs next to the headline. The tie with high effort depends on the 16,384-token limit. That limit cut off 3.8% of the untrained model's high-effort turns, and 53 of its 70 lost games contain such a turn. In a check we did after the fact, we rescored every won game as if its cut-off turns had never happened, so they no longer cost a guess. Under that rescoring the untrained high-effort model pulls ahead by 0.09 guesses (0.03 to 0.15). The limit applies to every player equally and was fixed in advance, so the result stands as defined, but "low effort matches high effort" means high effort under this limit.
+
+### Does it carry over to high effort?
+
+Partly. We only trained at low effort, yet the tuned model is also better at high effort, by 0.10 guesses (0.04 to 0.16). That is about a third of its low-effort gain. At high effort it also thinks 9% more than the untrained model and is cut off more often, on 5.1% of turns against 3.8%.
+
+We had hoped this comparison would separate two explanations: that the model reasons better, or that it learned what kind of word tends to be a secret. It does not. At high effort, the tuned model's guesses are barely more consistent with the feedback, while list words make up more of its guesses after the opener that are not the winning one: 49%, against 40% for the untrained model. The shift is as large for guesses that happen to be test words, which the model never saw as secrets, as for guesses that are training words (both rise by about a fifth), so it is not memorization of specific secrets. But we cannot tell "knows this kind of word list" apart from "chooses common words better" with the data we have.
+
+## How frontier models compare
+
+Finally, we ran Claude Fable 5.2<Citation num={13} /> and Claude Opus 5.5<Citation num={14} /> through exactly the same harness, the code that runs each game: the same prompt, feedback, parser, scoring, history and token limit. We wrote down the comparisons and the decision rule before any Claude game was played on a test word.
+
+| Player | Guesses (95% interval) | Solved | Cost of 1,500 games |
+| --- | --- | --- | --- |
+| Inkling 2 Mini, tuned, low effort | 4.08 (3.96 to 4.19) | 97.2% | free tier |
+| Claude Fable 5.2, low effort | 3.57 (3.47 to 3.66) | 99.9% | \$36.83 |
+| Claude Opus 5.5, low effort | 3.38 (3.27 to 3.48) | 100% | \$18.38 |
+| Inkling 2 Mini, tuned, high effort | 3.98 (3.86 to 4.10) | 96.3% | free tier |
+| Claude Fable 5.2, high effort | 3.37 (3.29 to 3.44) | 100% | \$68.54 |
+| Claude Opus 5.5, high effort | 3.33 (3.23 to 3.43) | 100% | \$27.41 |
+
+At low effort, Fable 5.2 needs 0.51 fewer guesses than our tuned model (0.38 to 0.64), and Opus 5.5 needs 0.70 fewer (0.60 to 0.80). Both intervals lie entirely above +0.10, which by our rule means each Claude model needs fewer guesses than our tuned model by more than the margin. The full run of four Claude configurations cost \$151.
+
+![Dot plot of average guesses with 95% intervals for untrained and tuned Inkling 2 Mini, Claude Fable 5.2 and Claude Opus 5.5, at low and high effort, with the list-aware solver marked.](/images/low-effort-wordle/fig5-all-players.png)
+
+*Figure 5. Both Claude models need fewer guesses than either version of Inkling 2 Mini, at either effort. Bars are 95% intervals over the 150 test words. The dashed line is a solver that knows the full list of secrets, which no player here was given.*
+
+How the Claude models win is more interesting than the margin. It is not the opening: Opus 5.5 opens with CRANE in every game, like Inkling, and Fable 5.2 opens with RAISE in 85% of its low-effort games. Nor is it fewer guesses that contradict the feedback. At low effort, 9.6% of Opus 5.5's later guesses and 11.0% of Fable 5.2's contradict it, against 9.4% for the tuned model. At high effort the gap is wider: 7.6% and 14.5%, against 3.3%.
+
+Instead, they narrow the field faster, and some of those contradictions are on purpose. Their second guesses are more often probes, chosen to test new letters rather than to be the answer, especially for Opus 5.5 and for Fable 5.2 at high effort. In one game on the word TRUNK, CRANE showed `_R_N_`. The untrained Inkling model then tried BRING, DRUNK, FRUNK and PRUNK before TRUNK. Opus played BIGOT, a word that cannot be the answer but tests five new letters, found the T, and won on its third guess. After two guesses, about 2.0 to 2.5 list words remain consistent for Claude, against 2.9 to 3.4 for Inkling. And when only one word fits, Claude plays it 83% to 89% of the time, against 54% to 70% for Inkling.
+
+Effort also behaves differently. High effort helped Fable 5.2 by 0.20 guesses (0.13 to 0.27) but made no detectable difference for Opus 5.5 (−0.05, with an interval of −0.11 to +0.01). At low effort, both Claude models often answer with no extended reasoning at all, on 65% of Fable's turns and 45% of Opus's, and none of their turns came anywhere near the 16,384-token limit.
+
+Three caveats apply to this comparison. First, the settings are not identical. Effort is matched by name only: Inkling's 0.2 and Claude's "low" are not calibrated against each other. Each provider counts tokens with its own tokenizer, so we do not compare token counts across providers. And these Claude models do not accept a sampling temperature, so they ran at their default, documented as 1.0, the same value we used for Inkling. Second, the word list works in Claude's disfavor. Our tuned model trained on secrets drawn from the same list as the test words, while the Claude models never saw it. Against the untrained Inkling model, which has no such exposure, Claude's lead is larger: 0.81 guesses for Fable and 1.00 for Opus. Third, Fable 5.2 at low effort had 24 turns stopped by a safety filter, in 21 games. Each stopped turn cost a guess, and both of Fable's two lost games came from it. Setting those games aside moves Fable's average from 3.57 to 3.54 and changes no conclusion.
+
+## What we would tell someone starting out
+
+**Build the benchmark before the training run.** Most of what we learned came from the evaluation: the scoring bug, the value of pairing by word, the token limit's effect on the high-effort baseline. A training curve is only as trustworthy as the thing it is measured with.
+
+**Make the reward the metric, then watch what else moves.** A reward that equals the benchmark score is easy to reason about, but it says nothing about cost. Our model found that thinking longer wins more games, which is true. If token use matters, it has to be in the reward or in a guardrail you check on every run.
+
+**Charge for the behavior, not the outcome.** Charging for long games punished hard words. Charging for long turns punished stuck searches. The difference between a run that learned and a run that did not was where the charge landed.
+
+**Write the decision rule down first, and keep the record of where you bent it.** We made one judgment call in choosing the checkpoint. Because the rule was written down, we could see the call, describe it, and decide it before the test results existed.
+
+**Mind the infrastructure limits.** On the free tier, checkpoint storage ran out midway through our sweep and closed two runs. Each save of the adapter and its optimizer state took about 6 GB, so after that we saved only final checkpoints. Making room cost us a candidate: we deleted the plain run's step-4 checkpoint before a reviewer suggested scoring it.
+
+## Limitations
+
+This is one task, one model, one training seed and one official test run. A second seed could land somewhat higher or lower. Our test also has limited power for the tie: even if low and high effort were exactly equal, a benchmark of this size would confirm it within the 0.10 margin only about 60% to 75% of the time. The test words come from the same list as the training words, and we never played secrets from outside it, so we cannot say whether the model learned Wordle or learned this list. The tie with high effort depends on the token limit. The Claude comparison depends on effort settings that are matched by name only, and on model versions that can change behind the same API names. We wrote the Claude comparisons down before any Claude game was played on a test word, but without version control, file times are our only record of that order. And our benchmark replays only canonical guesses, never earlier reasoning, which is not how either model family would normally hold a conversation.
+
+## Closing
+
+The small result is that a modest amount of reinforcement learning, 32 steps and about 8,000 training games on a free tier, made a small model play Wordle at low effort as well as it previously played at high effort under our 16,384-token limit per turn, using 39% of the tokens. The larger lesson is about what reinforcement learning optimizes: exactly what you reward, including the parts you did not mean to. Keeping a model's thinking in check turned out to require charging for it, turn by turn, and even then it learned to think 21% longer per game.
+
+The frontier models are a reminder of how much room is left. They play closer to a planner, testing letters on purpose and committing early. The obvious next experiments are training on secrets from outside the list, a second seed, and teaching the small model to probe. We expect to learn more from each of them, and we will share what we find.
+
+## Citation
+
+Please cite this work as:
+
+```text
+Kambimbi, Chris, "Teaching a Small Model to Play Wordle Without Thinking Longer", Nov 2026.
+```
+
+Or use the BibTeX citation:
+
+```text
+@article{kambimbi2026loweffortwordle,
+  author = {Chris Kambimbi},
+  title = {Teaching a Small Model to Play Wordle Without Thinking Longer},
+  year = {2026},
+  note = {https://chriskambimbi.github.io/low-effort-wordle/}
+}
+```
+
+## References
+
+1. [Introducing Inkling 2 Mini](https://thinkingmachines.ai/news/inkling-2-mini/) (Thinking Machines Lab, 2026)
+2. [Tinker pricing, including free training on Inkling 2 Mini](https://thinkingmachines.ai/tinker/pricing/) (Thinking Machines Lab, 2026)
+3. [Thinking effort](https://tinker-docs.thinkingmachines.ai/cookbook/inkling/thinking-effort/) (Tinker documentation, Thinking Machines Lab)
+4. [Wordle](https://www.nytimes.com/games/wordle/index.html) (Josh Wardle; The New York Times)
+5. [Bootstrap Methods: Another Look at the Jackknife](https://doi.org/10.1214/aos/1176344552) (Efron, 1979)
+6. [The Preregistration Revolution](https://doi.org/10.1073/pnas.1708274114) (Nosek et al., 2018)
+7. [LoRA: Low-Rank Adaptation of Large Language Models](https://arxiv.org/abs/2106.09685) (Hu et al., 2021)
+8. [LoRA Without Regret](https://thinkingmachines.ai/blog/lora/) (Schulman and Thinking Machines Lab, 2025)
+9. [Tinker Cookbook](https://github.com/thinking-machines-lab/tinker-cookbook) (Thinking Machines Lab)
+10. [DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models](https://arxiv.org/abs/2402.03300) (Shao et al., 2024)
+11. [Simple Statistical Gradient-Following Algorithms for Connectionist Reinforcement Learning](https://doi.org/10.1007/BF00992696) (Williams, 1992)
+12. [Importance Sampling](https://tinker-docs.thinkingmachines.ai/tinker/losses/importance-sampling/) (Tinker documentation, Thinking Machines Lab)
+13. [Claude Fable](https://www.anthropic.com/claude/fable) (Anthropic, 2026)
+14. [Introducing Claude Opus 5.5](https://www.anthropic.com/news/claude-opus-5-5) (Anthropic, 2026)

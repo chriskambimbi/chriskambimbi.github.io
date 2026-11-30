@@ -15,7 +15,7 @@ That gap is the question of this post:
 
 > Can reinforcement learning teach the model to play at low effort as well as it plays at high effort, without simply learning to think longer?
 
-The answer was yes, with conditions. After 32 steps of reinforcement learning, Inkling 2 Mini at low effort needs 4.08 guesses per game, the same as the untrained model at high effort, while generating 39% of the tokens. The improvement holds on 150 words the model never trained on, and we wrote the success criteria down before we looked at the test results. It also comes with a cost we had planned to watch for but did not fully avoid: the model learned to think about 21% longer per game than it did before training, and our first training run made this much worse, at 44% longer on the words we used to check progress.
+The answer was yes, with conditions. After 32 steps of reinforcement learning, Inkling 2 Mini at low effort needs 4.08 guesses per game, the same as the untrained model at high effort, while generating 39% of the tokens. The improvement holds on 150 words the model never trained on, and we wrote the success criteria down before we looked at the test results. It also comes with a cost we had planned to watch for but did not fully avoid: the model learned to think about 21% longer per game than it did before training, and our first training run made this much worse, at 44% longer on the words we used to check progress. The trained adapter is [available on Hugging Face](https://huggingface.co/Christim/Inkling-2-Mini-Wordle-Low-Effort-LoRA).
 
 ![Average guesses per game plotted against tokens generated per game for Inkling 2 Mini at low and high effort, before and after training.](/images/low-effort-wordle/fig1-guesses-vs-tokens.png)
 
@@ -213,7 +213,7 @@ This is one task, one model, one training seed and one official test run. A seco
 
 The small result is that a modest amount of reinforcement learning, 32 steps and about 8,000 training games on a free tier, made a small model play Wordle at low effort as well as it previously played at high effort under our 16,384-token limit per turn, using 39% of the tokens. The larger lesson is about what reinforcement learning optimizes: exactly what you reward, including the parts you did not mean to. Keeping a model's thinking in check turned out to require charging for it, turn by turn, and even then it learned to think 21% longer per game.
 
-The frontier models are a reminder of how much room is left. They play closer to a planner, testing letters on purpose and committing early. The obvious next experiments are training on secrets from outside the list, a second seed, and teaching the small model to probe. We expect to learn more from each of them, and we will share what we find.
+The frontier models are a reminder of how much room is left. They play closer to a planner, testing letters on purpose and committing early. The obvious next experiments are training on secrets from outside the list, a second seed, and teaching the small model to probe. If you want to try the tuned model yourself, the LoRA adapter, the prompt it expects and the results are on [Hugging Face](https://huggingface.co/Christim/Inkling-2-Mini-Wordle-Low-Effort-LoRA). We expect to learn more from each of them, and we will share what we find.
 
 ## Citation
 

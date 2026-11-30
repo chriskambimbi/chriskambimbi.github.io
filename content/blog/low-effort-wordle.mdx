@@ -7,7 +7,7 @@ description: "We used reinforcement learning on Tinker to make Inkling 2 Mini pl
 tags: ["AI", "LLM", "Reinforcement Learning", "Research"]
 ---
 
-Reasoning models now come with a dial. Inkling 2 Mini<Citation num={1} />, a small model from Thinking Machines that is currently free to train on Tinker, its training service<Citation num={2} />, takes a thinking effort from 0 up to, but not including, 1<Citation num={3} />. Turn it up and the model writes more private reasoning before its visible answer. That usually helps, and it is never free. Models read and write text as tokens, which are words or pieces of words, and every extra token of reasoning costs time and money.
+Reasoning models now come with a dial. Inkling 2 Mini<Citation num={1} />, a small model from Thinking Machines that is currently free to train on Tinker, its training service<Citation num={2} />, takes a thinking effort between 0 and 0.99<Citation num={3} />. Turn it up and the model writes more private reasoning before its visible answer. That usually helps, and it is never free. Models read and write text as tokens, which are words or pieces of words, and every extra token of reasoning costs time and money.
 
 We measured the dial on a small, fully checkable task: the word game Wordle<Citation num={4} />. At low effort (0.2), Inkling 2 Mini needed 4.38 guesses per game on our held-out words and used about 4,400 tokens to do it. At high effort (0.9) it needed 4.08 guesses and used about 13,700 tokens. Three times the thinking bought 0.3 guesses.
 

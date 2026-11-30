@@ -1,5 +1,5 @@
 ---
-title: "Teaching a Small Model to Play Wordle Without Thinking Longer"
+title: "Teaching a Small Model to Play Wordle Without Turning Up the Effort"
 date: "Nov 30"
 year: 2026
 coverImage: "/images/low-effort-wordle/cover-example-boards.png"
@@ -15,7 +15,7 @@ That gap is the question of this post:
 
 > Can reinforcement learning teach the model to play at low effort as well as it plays at high effort, without simply learning to think longer?
 
-The answer was yes, with conditions. After 32 steps of reinforcement learning, Inkling 2 Mini at low effort needs 4.08 guesses per game, the same as the untrained model at high effort, while generating 39% of the tokens. The improvement holds on 150 words the model never trained on, and we wrote the success criteria down before we looked at the test results. It also comes with a cost we had planned to watch for but did not fully avoid: the model learned to think about 21% longer per game than it did before training, and our first training run made this much worse, at 44% longer on the words we used to check progress. The trained adapter is [available on Hugging Face](https://huggingface.co/Christim/Inkling-2-Mini-Wordle-Low-Effort-LoRA).
+The answer was yes, with conditions. After 32 steps of reinforcement learning, Inkling 2 Mini at low effort needs 4.08 guesses per game, the same as the untrained model at high effort under our limit of 16,384 tokens per turn, while generating 39% of the tokens. The improvement holds on 150 words the model never trained on, and we wrote the success criteria down before we looked at the test results. The second half of the question gets only a partial yes. The model did not get there by thinking as long as high effort, but it did learn to think about 21% longer per game than it did before training, a cost we had planned to watch for and did not fully avoid. Our first training run made this much worse, at 44% longer on the words we used to check progress. The trained adapter is [available on Hugging Face](https://huggingface.co/Christim/Inkling-2-Mini-Wordle-Low-Effort-LoRA).
 
 ![Average guesses per game plotted against tokens generated per game for Inkling 2 Mini at low and high effort, before and after training.](/images/low-effort-wordle/fig1-guesses-vs-tokens.png)
 
@@ -51,7 +51,7 @@ Before the first training run, we wrote an analysis plan, a practice called pre-
 
 ### The bug that made us start over
 
-Our first baseline contained a scoring bug. When a turn ran out of tokens, the harness fell back to the raw reasoning text, and if the model had written `Guess: CRANE` somewhere while thinking, that counted as its answer. A review of the scoring code caught it. Only 16 turns were scored this way, at both effort levels, but it is exactly the kind of error that grows with thinking length. That first baseline also gave the two efforts different token limits, 4,096 and 8,192. We fixed the bug, made an unfinished turn count as no answer for every player, set one limit for both efforts, and threw the first baseline away.
+Our first baseline contained a scoring bug. When a turn ran out of tokens, the harness fell back to the raw reasoning text, and if the model had written `Guess: CRANE` somewhere while thinking, that counted as its answer. A review of the scoring code caught it. Only 16 turns were scored this way, at both effort levels, but it is exactly the kind of error that grows with thinking length. That first baseline also gave the two efforts different token limits, 4,096 and 8,192. We fixed the bug, made an unfinished turn count as no answer for every player, set one limit of 16,384 tokens for both efforts, and threw the first baseline away. The new limit was chosen as part of that fix, before the second baseline was run and before any training.
 
 This is the cheapest lesson in the post. If the reward or the metric can be satisfied by something other than the behavior you want, a model will eventually find it, and so will your own baseline.
 
@@ -111,7 +111,7 @@ A handful of other turns ended with the model giving up and replying `Guess: ?`.
 
 Our first fix charged for every token a game spent above a budget of 4,000 tokens. It did not learn: after 16 steps it read 4.21 guesses on the progress-check words, against 4.28 before training. We had written down in advance that a reading above 4.10 at step 16 meant the run was not learning, so we stopped it. A review had already pointed to the likely reason before that reading came in. The budget sat below the untrained model's average game on those words, 4,619 tokens, so the charge fell on 46% of its games, and hardest on long games, which are mostly hard words where thinking was justified.
 
-The second fix charged per turn instead. Each turn may use 4,000 tokens for free. Above that, the game is charged 0.05 per 1,000 tokens, so 3,333 charged tokens cost as much as one extra guess. The total charge per game is capped at 0.5. The cap does not stop a late win from scoring below a loss: a six-guess win earns 1/6, so with the full charge it ends 0.33 below a loss with no long turns. This happened in 1 of the untrained model's 700 progress-check games. In full, the reward is:
+The second fix charged per turn instead. Each turn may use 4,000 tokens for free. Above that, the game is charged 0.05 per 1,000 tokens, so 3,333 charged tokens cost as much as one extra guess. The total charge per game is capped at 0.5. The cap does not stop a late win from scoring below a loss: a six-guess win earns 1/6, so with the full charge it ends 0.33 below a loss with no long turns. This happened in 1 of the untrained model's 700 progress-check games, and in 3.9% of games for the plain run's step-8 checkpoint. We kept the cap anyway. It only bites in games with very long turns, which are the stuck searches the charge exists to discourage, and without it a single runaway turn could outweigh everything else in the game. In full, the reward is:
 
 $$
 r = \frac{7 - g}{6} - \min\left(0.5,\ 0.05 \sum_{t} \frac{\max(0,\ n_t - 4000)}{1000}\right)
@@ -123,9 +123,9 @@ where $n_t$ is the number of tokens the model generated in turn $t$. The charge 
 
 *Figure 2. The plain reward improves fastest but buys its gains with tokens; the per-turn charge keeps tokens below the 1.25× limit while still improving. Each point is 140 games on the 70 progress-check words, so single readings are noisy. The plain run's log starts at step 8 because it was resumed after hitting the free tier's checkpoint storage limit.*
 
-With the per-turn charge, the run reached 3.96 guesses on the 700 progress-check games, a paired gain of 0.31 (0.21 to 0.41), at 1.19× the untrained model's tokens. The share of turns cut off at the limit fell from 2.2% in the plain run to 0.1%. This is the checkpoint we chose.
+With the per-turn charge, the run reached 3.96 guesses on the 700 progress-check games, a paired gain of 0.31 (0.21 to 0.41), at 1.19× the untrained model's tokens. The share of turns cut off at the limit fell from 2.2% in the plain run to 0.1%. This is the checkpoint we chose: the run's final checkpoint, after step 32.
 
-The choice had a judgment call in it, which we recorded before the test. Our written rule worked in tiers. First, take the best checkpoint that used at most 1.15× the untrained model's tokens on the progress-check words. This is stricter than 1.25× because a ratio measured on 70 words typically differs from the test ratio by about 0.06. If none qualified, take the best one at or below 1.25×. Read literally, the first tier picked the learning-rate-5e-5 checkpoint, which used fewer tokens but had shown no detectable improvement at all. We excluded it and took the per-turn checkpoint under the second tier. We also note that the per-turn run read 4.14 guesses at step 16, above the 4.10 cutoff we had set for the first fix. We had not written a stopping rule for the second fix, so it ran on.
+The choice departed from our written rules in two ways, both recorded before the test. Our written rule worked in tiers. First, take the best checkpoint that used at most 1.15× the untrained model's tokens on the progress-check words. This is stricter than 1.25× because a ratio measured on 70 words typically differs from the test ratio by about 0.06. If none qualified, take the best one at or below 1.25×. Read literally, the first tier picked the learning-rate-5e-5 checkpoint, which used fewer tokens but had shown no detectable improvement at all. We excluded it and took the per-turn checkpoint under the second tier. Second, the per-turn run read 4.14 guesses at step 16, above the 4.10 cutoff that stopped the first fix. That cutoff was written for the first fix only, and we wrote no stopping rule for the second, so it ran its full 32 steps. Had the same cutoff applied to both, we would have stopped it. Readings at that point come from 140 games and are noisy, but the asymmetry is real: the second fix got a chance the first did not.
 
 ## Results on the test words
 
@@ -142,7 +142,7 @@ We ran the chosen checkpoint once on the 150 test words, at both efforts.
 
 At low effort, the tuned model needs 0.30 fewer guesses than the untrained model (0.23 to 0.37 fewer). It is better on 109 of the 150 words, equal on 10 and worse on 31. The solve rate rose from 94.0% to 97.2%.
 
-Against the untrained model at high effort, the difference is 0.00 guesses (−0.07 to +0.06). Our plan counted "plays as well as high effort" as met if the upper end of that interval was below +0.10 guesses, so the goal is met. It is a tie within a margin, not a win: the tuned model is better on 63 words and worse on 75.
+Against the untrained model at high effort, the difference is 0.00 guesses (−0.07 to +0.06). Our plan, written on Nov 26 before any training run, counted "plays as well as high effort" as met if the upper end of that interval was at most +0.10 guesses, so the goal is met. It is a tie within a margin, not a win: the tuned model is better on 63 words and worse on 75.
 
 ![Bar chart of the per-word difference in average guesses between the tuned and untrained model at low effort, for all 150 test words, sorted.](/images/low-effort-wordle/fig3-per-word.png)
 
@@ -156,9 +156,9 @@ The tuned model wastes fewer turns. Guesses that contradict feedback already on 
 
 *Figure 4. Training shifts games out of the long tail. Five- and six-guess games and losses become rarer, and three-guess games more common. Claude Opus 5.5, discussed below, wins most often in three guesses and never loses.*
 
-The cost is thinking. The tuned model uses 1.21× the untrained model's tokens per game at low effort, inside our 1.25× limit but not comfortably: the 95% interval on that ratio runs from 1.16 to 1.26. Per turn, the increase is larger, 1.29×; the per-game figure looks better only because games got shorter. Part of the gain was bought with tokens, even with the charge in place.
+The cost is thinking. The tuned model uses 1.21× the untrained model's tokens per game at low effort, inside our 1.25× limit on the point estimate only: the 95% interval on that ratio runs from 1.16 to 1.26, so its upper end crosses the limit. Per turn, the increase is larger, 1.29×; the per-game figure looks better only because games got shorter. Part of the gain was bought with tokens, even with the charge in place.
 
-One more caveat belongs next to the headline. The tie with high effort depends on the 16,384-token limit. That limit cut off 3.8% of the untrained model's high-effort turns, and 53 of its 70 lost games contain such a turn. In a check we did after the fact, we rescored every won game as if its cut-off turns had never happened, so they no longer cost a guess. Under that rescoring the untrained high-effort model pulls ahead by 0.09 guesses (0.03 to 0.15). The limit applies to every player equally and was fixed in advance, so the result stands as defined, but "low effort matches high effort" means high effort under this limit.
+One more caveat belongs next to the headline. The tie with high effort depends on the 16,384-token limit. That limit cut off 3.8% of the untrained model's high-effort turns, and 53 of its 70 lost games contain such a turn. In a check we did after the fact, we rescored every won game as if its cut-off turns had never happened, so they no longer cost a guess. Under that rescoring the untrained high-effort model pulls ahead by 0.09 guesses (0.03 to 0.15). The limit applies to every player equally and was set before the second baseline and before any training, so the result stands as defined, but "low effort matches high effort" means high effort under this limit.
 
 ### Does it carry over to high effort?
 
@@ -201,7 +201,7 @@ Three caveats apply to this comparison. First, the settings are not identical. E
 
 **Charge for the behavior, not the outcome.** Charging for long games punished hard words. Charging for long turns punished stuck searches. The difference between a run that learned and a run that did not was where the charge landed.
 
-**Write the decision rule down first, and keep the record of where you bent it.** We made one judgment call in choosing the checkpoint. Because the rule was written down, we could see the call, describe it, and decide it before the test results existed.
+**Write the decision rule down first, and keep the record of where you bent it.** We departed from our rules twice on the way to the checkpoint. Because the rules were written down, we could see both departures, describe them, and settle them before the test results existed.
 
 **Mind the infrastructure limits.** On the free tier, checkpoint storage ran out midway through our sweep and closed two runs. Each save of the adapter and its optimizer state took about 6 GB, so after that we saved only final checkpoints. Making room cost us a candidate: we deleted the plain run's step-4 checkpoint before a reviewer suggested scoring it.
 
@@ -220,7 +220,7 @@ The frontier models are a reminder of how much room is left. They play closer to
 Please cite this work as:
 
 ```text
-Kambimbi, Chris, "Teaching a Small Model to Play Wordle Without Thinking Longer", Nov 2026.
+Kambimbi, Chris, "Teaching a Small Model to Play Wordle Without Turning Up the Effort", Nov 2026.
 ```
 
 Or use the BibTeX citation:
@@ -228,7 +228,7 @@ Or use the BibTeX citation:
 ```text
 @article{kambimbi2026loweffortwordle,
   author = {Chris Kambimbi},
-  title = {Teaching a Small Model to Play Wordle Without Thinking Longer},
+  title = {Teaching a Small Model to Play Wordle Without Turning Up the Effort},
   year = {2026},
   note = {https://chriskambimbi.github.io/low-effort-wordle/}
 }

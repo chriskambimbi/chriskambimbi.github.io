@@ -181,6 +181,14 @@ Opus 5.5 opened with CRANE in every game. Inkling opened with it in about 95% of
 
 Second guesses were more often probes for Opus 5.5 and for Fable 5.2 at high effort. After two guesses, about 2.0 to 2.5 words from the list still fit Claude's feedback, compared with 2.9 to 3.4 for Inkling. When only one list word fit, Claude played it 83% to 89% of the time, compared with 54% to 70% for Inkling.
 
+### Observations
+
+My wife, a pro Wordle player, watched the replays and noticed how often Inkling reached for obscure words. Our answer list contains common English words, so an obscure guess is less likely to be a plausible answer.
+
+We checked this with a word-frequency list. Excluding the opening guess and any winning guess, we classified 25% of tuned Inkling's low-effort guesses as rare words or nonwords. The corresponding rates at low effort were 37% for untrained Inkling, 13% for Opus 5.5 and 19% for Fable 5.2. Inkling moved toward more common guesses after training with a reward based on game score and token use. Inkling's guesses included LARKS, GRIFT, CARET and SCULL. Opus's included SALTY, SOLAR, STORE and SPLIT.
+
+An unusual guess can still be a useful probe. At high effort, 29% of Fable 5.2's guesses fell into the same category. In the replays we watched, Claude's unusual guesses often looked like deliberate tests of new letters. Many of Inkling's looked like attempts to solve the puzzle one candidate at a time, using words that fit the visible pattern.
+
 Effort also behaves differently. High effort helped Fable 5.2 by 0.20 guesses (0.13 to 0.27) but made no detectable difference for Opus 5.5 (−0.05, with an interval of −0.11 to +0.01). At low effort, both Claude models often answer with no extended reasoning at all, on 65% of Fable's turns and 45% of Opus's, and none of their turns came anywhere near the 16,384-token limit.
 
 Three caveats apply to this comparison. First, the settings are not identical. Effort is matched by name only: Inkling's 0.2 and Claude's "low" are not calibrated against each other. Each provider counts tokens with its own tokenizer, so we do not compare token counts across providers. And these Claude models do not accept a sampling temperature, so they ran at their default, documented as 1.0, the same value we used for Inkling. Second, the word list works in Claude's disfavor. Our tuned model trained on secrets drawn from the same list as the test words, while the Claude models never saw it. Against the untrained Inkling model, which has no such exposure, Claude's lead is larger: 0.81 guesses for Fable and 1.00 for Opus. Third, Fable 5.2 at low effort had 24 turns stopped by a safety filter, in 21 games. Each stopped turn cost a guess, and both of Fable's two lost games came from it. Setting those games aside moves Fable's average from 3.57 to 3.54 and changes no conclusion.

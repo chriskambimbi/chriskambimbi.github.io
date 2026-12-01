@@ -185,7 +185,7 @@ Effort also behaves differently. High effort helped Fable 5.2 by 0.20 guesses (0
 
 Three caveats apply to this comparison. First, the settings are not identical. Effort is matched by name only: Inkling's 0.2 and Claude's "low" are not calibrated against each other. Each provider counts tokens with its own tokenizer, so we do not compare token counts across providers. And these Claude models do not accept a sampling temperature, so they ran at their default, documented as 1.0, the same value we used for Inkling. Second, the word list works in Claude's disfavor. Our tuned model trained on secrets drawn from the same list as the test words, while the Claude models never saw it. Against the untrained Inkling model, which has no such exposure, Claude's lead is larger: 0.81 guesses for Fable and 1.00 for Opus. Third, Fable 5.2 at low effort had 24 turns stopped by a safety filter, in 21 games. Each stopped turn cost a guess, and both of Fable's two lost games came from it. Setting those games aside moves Fable's average from 3.57 to 3.54 and changes no conclusion.
 
-## What we would tell someone starting out
+## Lessons learnt
 
 **Build the benchmark before the training run.** Most of what we learned came from the evaluation: the scoring bug, the value of pairing by word, the token limit's effect on the high-effort baseline. A training curve is only as trustworthy as the thing it is measured with.
 

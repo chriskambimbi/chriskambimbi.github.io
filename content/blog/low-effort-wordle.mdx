@@ -7,7 +7,7 @@ description: "After reinforcement learning, Inkling 2 Mini at low effort matched
 tags: ["AI", "LLM", "Reinforcement Learning", "Research"]
 ---
 
-At low thinking effort (0.2), Inkling 2 Mini<Citation num={1} /><Citation num={2} /> averaged 4.38 guesses per Wordle game. After 32 steps of reinforcement learning on Tinker<Citation num={3} />, it averaged 4.08 on 150 held-out words. That was the same rounded score as the untrained model at high effort (0.9) under a limit of 16,384 tokens per turn. We counted a loss as seven guesses.
+We trained Inkling 2 Mini<Citation num={1} /> to play Wordle better at low thinking effort (0.2)<Citation num={2} />. After 32 steps of reinforcement learning on Tinker<Citation num={3} />, its average fell from 4.38 to 4.08 guesses per game across 150 held-out words, with losses counted as seven guesses. Under a cap of 16,384 tokens per turn, the tuned model matched the untrained model’s high-effort (0.9) score to two decimal places while using 39% as many tokens per game.
 
 The tuned model generated 5,356 tokens per game. That's 39% as many as the untrained model at high effort and 21% more than the untrained model at low effort. The first training run used even more, which led us to charge for long turns.
 
